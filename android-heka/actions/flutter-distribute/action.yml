@@ -1,0 +1,78 @@
+name: 'Flutter Distribute'
+description: 'Extracts version, uploads build artifacts, and distributes the app to Firebase App Distribution'
+
+inputs:
+  app:
+    description: 'App name (e.g. admin, driver, fleet_manager)'
+    required: true
+  platform:
+    description: 'Platform target (android or ios)'
+    required: true
+  artifact_path:
+    description: 'Path to the compiled artifact'
+    required: true
+  artifact_name:
+    description: 'Name of the compiled artifact'
+    required: true
+  firebase_token:
+    description: 'Firebase CLI Token'
+    required: true
+  firebase_app_id_secret_value:
+    description: 'Specific Firebase App ID value from secrets'
+    required: false
+    default: ''
+  default_app_id:
+    description: 'Fallback default Firebase App ID'
+    required: true
+
+runs:
+  using: 'composite'
+  steps:
+    # Extract version name from current app pubspec.yaml
+    - name: Get version name
+      working-directory: apps/${{ inputs.app }}
+      run: |
+        VERSION=$(grep 'version:' pubspec.yaml | cut -d '+' -f 1 | cut -d ' ' -f2)
+        echo "VERSION_NAME=$VERSION" >> $GITHUB_ENV
+      shell: bash
+
+    # Extract Firebase App ID from firebase.json if available
+    - name: Get Firebase App ID
+      working-directory: apps/${{ inputs.app }}
+      run: |
+        APP_ID=$(grep -o '"appId":"[^"]*"' firebase.json | head -n 1 | cut -d '"' -f 4 || true)
+        echo "FIREBASE_APP_ID=$APP_ID" >> $GITHUB_ENV
+      shell: bash
+
+    - name: Upload Artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.app }}-${{ inputs.platform }}-${{ inputs.artifact_name }}
+        path: ${{ inputs.artifact_path }}
+
+    - name: Install Firebase CLI
+      run: npm install -g firebase-tools
+      shell: bash
+
+    - name: Distribute to Firebase
+      run: |
+        # 1. Try specific secret value
+        APP_ID="${{ inputs.firebase_app_id_secret_value }}"
+
+        # 2. Try app-specific appId from apps/<app>/firebase.json
+        if [ -z "$APP_ID" ]; then
+          APP_ID="${{ env.FIREBASE_APP_ID }}"
+        fi
+
+        # 3. Fallback to matrix default app ID for that app
+        if [ -z "$APP_ID" ]; then
+          APP_ID="${{ inputs.default_app_id }}"
+        fi
+
+        echo "Publishing ${{ inputs.app }} (${{ inputs.platform }}) using Firebase App ID: $APP_ID"
+
+        firebase appdistribution:distribute ${{ inputs.artifact_path }} \
+          --app "$APP_ID" \
+          --token ${{ inputs.firebase_token }} \
+          --groups "testers"
+      shell: bash

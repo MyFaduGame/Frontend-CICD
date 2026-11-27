@@ -1,0 +1,69 @@
+name: Flutter iOS CI/CD
+
+# on:
+#   push:
+#     branches:
+#       - main
+
+jobs:
+  build:
+    runs-on: macos-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app: admin
+            secret_key: FIREBASE_APP_ID_ADMIN
+            default_app_id: "1:924392390229:ios:b36e09457608085dc21edc"
+          - app: driver
+            secret_key: FIREBASE_APP_ID_DRIVER
+            default_app_id: "1:924392390229:ios:2e835edf892e2377c21edc"
+          - app: fleet_manager
+            secret_key: FIREBASE_APP_ID_FLEET_MANAGER
+            default_app_id: "1:924392390229:ios:031fa5876ac28133c21edc"
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Bootstrap Environment
+        uses: ./.github/actions/flutter-bootstrap
+
+      # Extract version name from current app pubspec.yaml
+      - name: Get version name
+        id: version
+        working-directory: apps/${{ matrix.app }}
+        run: |
+          VERSION=$(grep 'version:' pubspec.yaml | cut -d '+' -f 1 | cut -d ' ' -f2)
+          echo "VERSION_NAME=$VERSION" >> $GITHUB_ENV
+
+      # Build IPA from the app directory
+      - name: Build iOS IPA
+        working-directory: apps/${{ matrix.app }}
+        run: |
+          BUILD_NUMBER=${{ github.run_number }}
+          flutter build ipa \
+            --release \
+            --no-codesign \
+            --build-name=$VERSION_NAME \
+            --build-number=$BUILD_NUMBER
+          
+          IPA_NAME="${{ matrix.app }}_v${VERSION_NAME}_${BUILD_NUMBER}.ipa"
+          mkdir -p build/ios/ipa
+          mv build/ios/archive/Runner.xcarchive build/ios/ipa/${{ matrix.app }}.xcarchive
+          cd build/ios/ipa && zip -r $IPA_NAME ${{ matrix.app }}.xcarchive
+          
+          echo "IPA_NAME=$IPA_NAME" >> $GITHUB_ENV
+          echo "IPA_PATH=apps/${{ matrix.app }}/build/ios/ipa/$IPA_NAME" >> $GITHUB_ENV
+
+      - name: Upload and Distribute to Firebase
+        uses: ./.github/actions/flutter-distribute
+        with:
+          app: ${{ matrix.app }}
+          platform: ios
+          artifact_path: ${{ env.IPA_PATH }}
+          artifact_name: ${{ env.IPA_NAME }}
+          firebase_token: ${{ secrets.FIREBASE_TOKEN }}
+          firebase_app_id_secret_value: ${{ secrets[matrix.secret_key] }}
+          default_app_id: ${{ matrix.default_app_id }}

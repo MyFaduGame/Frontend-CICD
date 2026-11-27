@@ -1,0 +1,68 @@
+name: Flutter Android CI/CD
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app: admin
+            secret_key: FIREBASE_APP_ID_ADMIN
+            default_app_id: "1:924392390229:android:90e580a6c61ef644c21edc"
+          - app: driver
+            secret_key: FIREBASE_APP_ID_DRIVER
+            default_app_id: "1:924392390229:android:d97bcc26c3e6abf2c21edc"
+          - app: fleet_manager
+            secret_key: FIREBASE_APP_ID_FLEET_MANAGER
+            default_app_id: "1:924392390229:android:001b89cf13fab71dc21edc"
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Bootstrap Environment
+        uses: ./.github/actions/flutter-bootstrap
+
+      # Extract version name from current app pubspec.yaml
+      - name: Get version name
+        id: version
+        working-directory: apps/${{ matrix.app }}
+        run: |
+          VERSION=$(grep 'version:' pubspec.yaml | cut -d '+' -f 1 | cut -d ' ' -f2)
+          echo "VERSION_NAME=$VERSION" >> $GITHUB_ENV
+
+      # Build APK from the app directory
+      - name: Build APK
+        working-directory: apps/${{ matrix.app }}
+        run: |
+          BUILD_NUMBER=${{ github.run_number }}
+          flutter build apk \
+            --release \
+            --build-name=$VERSION_NAME \
+            --build-number=$BUILD_NUMBER
+          
+          # Define and rename the final APK
+          APK_NAME="${{ matrix.app }}_v${VERSION_NAME}_${BUILD_NUMBER}.apk"
+          mv build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/$APK_NAME
+          
+          # Store paths and names for next steps
+          echo "APK_NAME=$APK_NAME" >> $GITHUB_ENV
+          echo "APK_PATH=apps/${{ matrix.app }}/build/app/outputs/flutter-apk/$APK_NAME" >> $GITHUB_ENV
+
+      - name: Upload and Distribute to Firebase
+        uses: ./.github/actions/flutter-distribute
+        with:
+          app: ${{ matrix.app }}
+          platform: android
+          artifact_path: ${{ env.APK_PATH }}
+          artifact_name: ${{ env.APK_NAME }}
+          firebase_token: ${{ secrets.FIREBASE_TOKEN }}
+          firebase_app_id_secret_value: ${{ secrets[matrix.secret_key] }}
+          default_app_id: ${{ matrix.default_app_id }}
